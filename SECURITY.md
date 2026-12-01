@@ -78,7 +78,9 @@ people installing Moli, and the model wins if they ever differ.
 - **Never expose Moli to the Internet directly**, and never put a reverse proxy in front of it,
   on the same machine or on another of the home network (every request would look local or of
   the house; Moli treats any relayed request, `X-Forwarded-For`, `Forwarded` or `X-Real-IP`, as
-  coming from outside). For remote access: a VPN subnet router, or Cloudflare Access, whose
+  coming from outside; a proxy declared in `[server] trusted_proxies` only tells, for a person
+  signed in, where their browser is on the home network, so that a camera's live video is sent
+  there, and grants nothing). For remote access: a VPN subnet router, or Cloudflare Access, whose
   signed identity Moli verifies itself (`[server.access]`).
 - **DNS rebinding**: only the names configured in `allowed_hosts`, `localhost` and addresses
   typed as such are accepted in `Host`.

@@ -245,6 +245,12 @@ pub struct Server {
     /// left out of its configuration.
     #[serde(default)]
     pub mirror: bool,
+    /// Reverse proxies of the house (their addresses, as Moli sees them).
+    /// What they relay stays a stranger's, or a person's once signed in:
+    /// they only tell, for a person signed in, the browser's address on the
+    /// home network, where a live video (WebRTC) is sent. Empty: none.
+    #[serde(default)]
+    pub trusted_proxies: Vec<std::net::IpAddr>,
 }
 
 fn default_language() -> String {
@@ -270,6 +276,7 @@ impl Default for Server {
             demo: false,
             demo_seed: None,
             mirror: false,
+            trusted_proxies: Vec::new(),
         }
     }
 }

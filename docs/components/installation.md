@@ -70,6 +70,12 @@ ni sur une autre du réseau : tout le monde y paraîtrait local ou de la maison.
 toute requête qui dit avoir été relayée (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`) comme venue de
 l'extérieur : seules la page de connexion et la connexion par mot de passe y répondent.
 
+Si un proxy de la maison est quand même devant Moli, le déclarer dans `[server] trusted_proxies`
+(son adresse) : ce qu'il relaie reste celui d'un inconnu, ou d'une personne une fois connectée,
+mais pour une personne connectée Moli prend l'adresse du navigateur qu'il relaie (le dernier
+`X-Forwarded-For`, à défaut `X-Real-IP`), si elle est de la maison, pour y envoyer la vidéo en
+direct d'une caméra (WebRTC, la Creality par exemple). Il n'en tire aucun autre droit.
+
 ## Changer ou retrouver le code
 
 - **Changer** : page Système → « Code du tableau de bord » (le code actuel, puis le nouveau deux fois).

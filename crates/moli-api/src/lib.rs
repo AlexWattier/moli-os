@@ -136,6 +136,10 @@ pub struct Options {
     /// A demo house (no real devices): anyone is let in, as a visitor
     /// (`[server] demo = true`).
     pub demo: bool,
+    /// Reverse proxies of the house (`[server] trusted_proxies`): only to
+    /// learn, for a person signed in, the browser's address on the home
+    /// network that a live video is sent to. They make nobody the household.
+    pub trusted_proxies: Vec<std::net::IpAddr>,
     /// MCP tools the house switched off (`[mcp] disabled_tools`): neither
     /// listed nor callable, on `/mcp` as on `/mcp/readonly`.
     pub mcp_disabled_tools: Vec<String>,
@@ -299,6 +303,11 @@ fn people(
         demo: options.demo,
         people: persons.clone(),
         known_only: options.access.as_ref().is_some_and(|a| a.known_only),
+        trusted_proxies: options
+            .trusted_proxies
+            .iter()
+            .map(std::net::IpAddr::to_canonical)
+            .collect(),
     };
     (Arc::new(humans), gate, persons)
 }

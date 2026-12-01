@@ -438,6 +438,25 @@ fn open_hub(config: &Config) -> anyhow::Result<Hub> {
     .context("cannot open the data directory (labels, journal, secrets)")
 }
 
+/// The energy meters (`[energy]`), and the task that files their readings.
+fn start_energy(
+    config: &Config,
+    hub: &Hub,
+    cancel: &CancellationToken,
+) -> anyhow::Result<Option<(moli_energy::Energy, tokio::task::JoinHandle<()>)>> {
+    let Some(energy) = &config.energy else {
+        return Ok(None);
+    };
+    let (energy, task) = moli_energy::Energy::start(
+        hub,
+        &config.server.data_dir.join("energy.db"),
+        energy.clone(),
+        cancel.clone(),
+    )
+    .context("cannot open the energy database")?;
+    Ok(Some((energy, task)))
+}
+
 async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
     // Before anything opens the data directory.
     demo_fresh(&config)?;
@@ -449,19 +468,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
     // History first: it must be listening before drivers publish anything.
     let (history, recorder) = start_history(&config, &hub, &cancel)?.unzip();
     // Energy too: a reading missed is energy filed in the wrong hour.
-    let (energy, metering) = match &config.energy {
-        Some(energy) => {
-            let (energy, task) = moli_energy::Energy::start(
-                &hub,
-                &config.server.data_dir.join("energy.db"),
-                energy.clone(),
-                cancel.clone(),
-            )
-            .context("cannot open the energy database")?;
-            (Some(energy), Some(task))
-        }
-        None => (None, None),
-    };
+    let (energy, metering) = start_energy(&config, &hub, &cancel)?.unzip();
 
     let (mut tasks, gates) = spawn_drivers(&config, &hub, &cancel, &airzone_setup)?;
     let device_setup = managed_devices::Manager::start(hub.clone(), &config, cancel.clone());
@@ -512,6 +519,7 @@ async fn serve(config: Config, boot: Instant) -> anyhow::Result<()> {
         automations: Some(automations),
         access: config.server.access.clone(),
         demo: config.server.demo,
+        trusted_proxies: config.server.trusted_proxies.clone(),
         mcp_disabled_tools: config.mcp.disabled_tools()?,
         household: Some(household),
         phones: gates.phones,

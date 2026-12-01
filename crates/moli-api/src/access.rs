@@ -505,6 +505,7 @@ mod tests {
             demo: false,
             people: people.clone(),
             known_only,
+            trusted_proxies: std::sync::Arc::from([]),
         };
         let (pair, _) = signer();
         let assertion =

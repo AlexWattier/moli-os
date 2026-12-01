@@ -11,7 +11,7 @@ use moli_runtime::{ApprovalError, CommandError, Hub, LabelError, LabelPatch};
 use serde::Deserialize;
 use serde_json::json;
 
-use crate::caller::{Caller, Via};
+use crate::caller::{Caller, Via, ViewerBehindProxy};
 use crate::people::People;
 use crate::plan::PlanDir;
 use crate::session::{ClaimError, LoginError, Sessions};
@@ -823,6 +823,7 @@ pub(crate) async fn live(
     State(hub): State<Hub>,
     Extension(humans): Humans,
     caller: Caller,
+    behind_proxy: Option<Extension<ViewerBehindProxy>>,
     Path(id): Path<String>,
     headers: HeaderMap,
     Json(body): Json<LiveBody>,
@@ -851,10 +852,12 @@ pub(crate) async fn live(
         return error(StatusCode::BAD_REQUEST, "not a WebRTC offer (SDP)");
     }
     // The browser's address, when it is on the home network: the device
-    // sends its video there.
+    // sends its video there. Behind a proxy of the house, the address it
+    // relayed for a person signed in (`[server] trusted_proxies`).
     let viewer = matches!(caller.via, Via::Lan | Via::Loopback)
         .then(|| caller.key.parse::<std::net::IpAddr>().ok())
-        .flatten();
+        .flatten()
+        .or(behind_proxy.map(|Extension(ViewerBehindProxy(ip))| ip));
     match hub.live_answer(&id, body.sdp, viewer).await {
         Ok(sdp) => Json(json!({ "sdp": sdp })).into_response(),
         Err(e @ (LiveError::UnknownDevice | LiveError::NoLive)) => {

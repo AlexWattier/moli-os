@@ -3017,6 +3017,173 @@ async fn a_live_offer_reaches_the_device_and_its_answer_comes_back() {
     assert_eq!(status, 400, "{body}");
 }
 
+/// Behind a proxy of the house (`[server] trusted_proxies`), a person signed
+/// in gets the live video at the browser's address the proxy relayed; the
+/// proxy grants nothing else. An undeclared proxy, an address off the home
+/// network or a stranger: no address given to the device.
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn behind_a_proxy_of_the_house_a_person_gets_the_live_video_at_home() {
+    let dir = std::env::temp_dir().join(format!("moli-http-live-proxy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let hub = Hub::new(HubOptions {
+        secrets: Some((
+            dir.join("secrets.enc"),
+            moli_runtime::MasterKey::generate().unwrap(),
+        )),
+        ..HubOptions::default()
+    })
+    .unwrap();
+    spawn_driver(
+        &hub,
+        InstanceId::from("cam"),
+        Arc::new(LiveCam),
+        CancellationToken::new(),
+    );
+    for _ in 0..200 {
+        if hub.stats().drivers_running == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    let house = |trusted: Vec<std::net::IpAddr>| moli_api::Options {
+        ui_pin: Some(moli_api::UiPin::new("482915")),
+        home_path: Some(dir.join("home.json")),
+        trusted_proxies: trusted,
+        ..moli_api::Options::default()
+    };
+    // This test's client is the proxy: 127.0.0.1.
+    let addr = serve(&hub, &house(vec!["127.0.0.1".parse().unwrap()])).await;
+
+    // At home, the code invites Élodie; she signs in through the proxy.
+    let (status, pin, _) = request_cookie(
+        &addr,
+        "POST",
+        "/api/session",
+        &json!({ "pin": "482915" }),
+        "",
+        "moli_session",
+    )
+    .await;
+    assert_eq!(status, 200);
+    let pin = format!("Cookie: {}\r\n", pin.unwrap());
+    let (status, body) = request_with(
+        &addr,
+        "POST",
+        "/api/people",
+        Some(&json!({ "name": "Élodie", "role": "member" })),
+        &pin,
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let (status, body) = request_with(&addr, "POST", "/api/people/elodie/invite", None, &pin).await;
+    assert_eq!(status, 200, "{body}");
+    let code = serde_json::from_str::<Json>(&body).unwrap()["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let browser = "X-Forwarded-For: 192.168.1.20\r\nX-Real-IP: 192.168.1.20\r\n";
+    let (status, cookie, body) = request_cookie(
+        &addr,
+        "POST",
+        "/api/invitation",
+        &json!({ "code": code, "password": "le jardin fleuri" }),
+        browser,
+        "moli_person",
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let cookie = format!("Cookie: {}\r\n", cookie.unwrap());
+    // The same house, opened without declaring the proxy: she signs in there too.
+    let untrusting = serve(&hub, &house(Vec::new())).await;
+    let (status, elsewhere, body) = request_cookie(
+        &untrusting,
+        "POST",
+        "/api/session",
+        &json!({ "login": "elodie", "password": "le jardin fleuri" }),
+        browser,
+        "moli_person",
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let elsewhere = format!("Cookie: {}\r\n", elsewhere.unwrap());
+
+    let offer = json!({ "sdp": "v=0\r\ns=offer\r\n" });
+    let viewer = |addr: String, extra: String| {
+        let offer = offer.clone();
+        async move {
+            let (status, body) = request_with(
+                &addr,
+                "POST",
+                "/api/devices/cam:printer/live",
+                Some(&offer),
+                &extra,
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            let answer: Json = serde_json::from_str(&body).unwrap();
+            answer["sdp"]
+                .as_str()
+                .unwrap()
+                .rsplit("a=viewer:")
+                .next()
+                .unwrap()
+                .trim()
+                .to_owned()
+        }
+    };
+
+    // Through the proxy of the house: the browser's address it relayed.
+    assert_eq!(
+        viewer(addr.clone(), format!("{browser}{cookie}")).await,
+        "192.168.1.20"
+    );
+    // Only the hop the proxy added: what the browser wrote before is not it.
+    assert_eq!(
+        viewer(
+            addr.clone(),
+            format!("X-Forwarded-For: 10.9.9.9, 192.168.1.21\r\n{cookie}")
+        )
+        .await,
+        "192.168.1.21"
+    );
+    // No X-Forwarded-For: X-Real-IP.
+    assert_eq!(
+        viewer(addr.clone(), format!("X-Real-IP: 192.168.1.22\r\n{cookie}")).await,
+        "192.168.1.22"
+    );
+    // A browser out of the home network: the camera could not reach it.
+    assert_eq!(
+        viewer(
+            addr.clone(),
+            format!("X-Forwarded-For: 203.0.113.9\r\n{cookie}")
+        )
+        .await,
+        "nobody"
+    );
+    // A proxy the house did not declare: nothing taken from it.
+    assert_eq!(
+        viewer(untrusting.clone(), format!("{browser}{elsewhere}")).await,
+        "nobody"
+    );
+    // The proxy makes nobody the household: without her session, refused.
+    let (status, _) = request_with(
+        &addr,
+        "POST",
+        "/api/devices/cam:printer/live",
+        Some(&offer),
+        browser,
+    )
+    .await;
+    assert_eq!(status, 403);
+    let (status, _) = request_with(&addr, "GET", "/api/devices", None, browser).await;
+    assert_eq!(status, 403);
+    // At home without a proxy, unchanged: the address Moli sees.
+    assert_eq!(viewer(addr.clone(), String::new()).await, "127.0.0.1");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test]
 async fn airzone_control_requires_a_fresh_code_in_the_request_not_only_a_session() {
     let hub = lamp_hub().await;

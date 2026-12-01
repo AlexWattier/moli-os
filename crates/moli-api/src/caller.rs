@@ -56,6 +56,47 @@ pub(crate) struct Gate {
     /// `[server.access] known_only`: an e-mail none of the people has is a
     /// stranger's.
     pub(crate) known_only: bool,
+    /// `[server] trusted_proxies`: what they relay stays a stranger's (or a
+    /// person's, signed in); they only tell where a person's browser is on
+    /// the home network, for a live video ([`ViewerBehindProxy`]).
+    pub(crate) trusted_proxies: Arc<[IpAddr]>,
+}
+
+/// The address on the home network of a person's browser, as a proxy of the
+/// house relayed it (`[server] trusted_proxies`). It grants nothing: a live
+/// video (WebRTC) is sent there, which the person may see anyway.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ViewerBehindProxy(pub(crate) IpAddr);
+
+/// The browser's address a trusted proxy relayed: the last hop of
+/// `X-Forwarded-For` (the one the proxy added itself), else `X-Real-IP`.
+/// Only an address of the home network: a proxy relaying the Internet
+/// tells nothing a camera of the house could reach.
+fn viewer_behind_proxy(
+    gate: &Gate,
+    peer: IpAddr,
+    headers: &HeaderMap,
+    caller: &Caller,
+) -> Option<ViewerBehindProxy> {
+    if caller.via != Via::Person
+        || caller.person.as_ref().is_none_or(PersonRef::is_guest)
+        || !gate.trusted_proxies.contains(&peer.to_canonical())
+    {
+        return None;
+    }
+    let forwarded = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .rfind(|v| !v.is_empty());
+    let ip = forwarded
+        .or_else(|| header(headers, "x-real-ip"))?
+        .parse::<IpAddr>()
+        .ok()?
+        .to_canonical();
+    is_home(ip).then_some(ViewerBehindProxy(ip))
 }
 
 /// What a guest may reach: the dashboard, what it reads of its rooms (the
@@ -382,6 +423,9 @@ pub(crate) async fn identify(
             axum::Json(serde_json::json!({ "error": moli_i18n::tr!("serveur.acces.refuse") })),
         )
             .into_response();
+    }
+    if let Some(viewer) = viewer_behind_proxy(&gate, peer, request.headers(), &caller) {
+        request.extensions_mut().insert(viewer);
     }
     request.extensions_mut().insert(caller);
     next.run(request).await

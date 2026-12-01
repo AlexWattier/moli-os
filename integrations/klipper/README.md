@@ -34,7 +34,9 @@
   nom `.local` : Moli réécrit ces lignes avec l'adresse du navigateur qu'il voit. Sans adresse
   qu'elle sait lire, la caméra ne vérifie jamais le chemin du retour et ignore le chiffrement
   (DTLS) sans rien dire. À la maison seulement : Moli ouvert par son adresse locale (derrière un
-  tunnel, il ne voit pas l'adresse locale du navigateur), et le navigateur doit joindre
+  tunnel, il ne voit pas l'adresse locale du navigateur), ou derrière un proxy de la maison
+  déclaré dans `[server] trusted_proxies`, pour une personne connectée (Moli prend alors
+  l'adresse du navigateur que ce proxy relaie), et le navigateur doit joindre
   l'imprimante en UDP (avec un pare-feu entre les deux, l'autoriser ; la caméra choisit un port
   au hasard à chaque connexion, 32768–60999 constaté).
 - **Essai sur une K2 Combo** (4 novembre 2026, Chrome sous Windows) : l'offre du navigateur
